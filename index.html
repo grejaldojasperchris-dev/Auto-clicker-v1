@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Floating Dot Auto Clicker & Group Swiper</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #111318;
+      color: #e5e7eb;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #dc-demo-canvas {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 20px;
+      text-align: center;
+    }
+    #dc-demo-badge {
+      padding: 14px 20px;
+      border-radius: 12px;
+      background: #1f2937;
+      border: 1px solid #374151;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div id="dc-demo-canvas">
+    <div id="dc-demo-badge">
+      <strong>Auto Clicker Workspace Ready</strong><br />
+      Tap <strong>CLICKER: OFF</strong> at the top-right to open controls.<br />
+      <span id="dc-action-readout">Last action: None</span>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    if (window.__DOT_CLICKER_LOADED__) return;
+    window.__DOT_CLICKER_LOADED__ = true;
+
+    const readoutEl = document.getElementById('dc-action-readout');
+    let actionCount = 0;
+
+    function logReadout(msg) {
+      actionCount += 1;
+      if (readoutEl) {
+        readoutEl.textContent = `Last action (#${actionCount}): ${msg}`;
+      }
+    }
+
+    const state = {
+      panelOpen: false,
+      active: false,
+      defaultDelaySec: 1.0,
+      dots: [],
+      nextIndex: 1,
+      activeInspectorDotId: null,
+      groupSwipeState: {}
+    };
+
+    const style = document.createElement('style');
+    style.textContent = `
+      #dc-root {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 2147483646;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      #dc-root * {
+        box-sizing: border-box;
+      }
+      #dc-lines-svg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none;
+        z-index: 2147483645;
+      }
+      .dc-pointer-events {
+        pointer-events: auto;
+      }
+      #dc-main-toggle {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        z-index: 2147483647;
+        padding: 8px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.2);
+        background: #18181b;
+        color: #f4f4f5;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        cursor: pointer;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      #dc-main-toggle .dc-status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #71717a;
+      }
+      #dc-main-toggle.is-on .dc-status-dot {
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e;
+      }
+      #dc-window {
+        position: fixed;
+        top: 58px;
+        right: 16px;
+        width: 256px;
+        background: rgba(24, 24, 27, 0.96);
+        color: #f4f4f5;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(8px);
+        display: none;
+        flex-direction: column;
+        overflow: hidden;
+        z-index: 2147483647;
+      }
+      #dc-window.open {
+        display: flex;
+      }
+      #dc-window-header {
+        padding: 10px 12px;
+        background: rgba(39, 39, 42, 0.9);
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: grab;
+        user-select: none;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      #dc-window-header:active {
+        cursor: grabbing;
+      }
+      #dc-window-body {
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 12px;
+      }
+      .dc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .dc-label {
+        color: #d4d4d8;
+        font-weight: 500;
+      }
+      .dc-input {
+        width: 84px;
+        padding: 5px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255,255,255,0.18);
+        background: #09090b;
+        color: #fff;
+        font-size: 12px;
+      }
+      .dc-btn {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.14);
+        background: #27272a;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, transform 0.08s ease;
+      }
+      .dc-btn:hover {
+        background: #3f3f46;
+      }
+      .dc-btn:active {
+        transform: scale(0.99);
+      }
+      .dc-btn-power {
+        background: #16a34a;
+        border-color: #22c55e;
+        color: #fff;
+      }
+      .dc-btn-power:hover {
+        background: #15803d;
+      }
+      .dc-btn-power.running {
+        background: #dc2626;
+        border-color: #ef4444;
+      }
+      .dc-btn-power.running:hover {
+        background: #b91c1c;
+      }
+      .dc-btn-add {
+        background: #2563eb;
+        border-color: #3b82f6;
+      }
+      .dc-btn-add:hover {
+        background: #1d4ed8;
+      }
+      .dc-btn-danger {
+        background: rgba(220, 38, 38, 0.2);
+        border-color: rgba(239, 68, 68, 0.45);
+        color: #fca5a5;
+      }
+      .dc-btn-danger:hover {
+        background: rgba(220, 38, 38, 0.35);
+      }
+      .dc-hint {
+        font-size: 11px;
+        color: #a1a1aa;
+        line-height: 1.4;
+      }
+      .dc-dot {
+        position: fixed;
+        border-radius: 50%;
+        background: rgba(59, 130, 246, 0.85);
+        border: 2px solid #ffffff;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+        transform: translate(-50%, -50%);
+        cursor: grab;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #ffffff;
+        font-weight: 800;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.85);
+        pointer-events: auto;
+        z-index: 2147483646;
+      }
+      .dc-dot:active {
+        cursor: grabbing;
+      }
+      .dc-dot.grouped {
+        background: rgba(168, 85, 247, 0.88);
+        border-color: #f3e8ff;
+      }
+      .dc-dot.selected {
+        box-shadow: 0 0 0 3px #facc15, 0 4px 16px rgba(0,0,0,0.6);
+      }
+      .dc-dot-badge {
+        position: absolute;
+        top: -16px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(9, 9, 11, 0.9);
+        color: #e9d5ff;
+        border: 1px solid rgba(192, 132, 252, 0.6);
+        border-radius: 999px;
+        padding: 1px 5px;
+        font-size: 10px;
+        font-weight: 700;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      #dc-dot-gui {
+        position: fixed;
+        width: 230px;
+        background: rgba(24, 24, 27, 0.98);
+        color: #f4f4f5;
+        border: 1px solid rgba(250, 204, 21, 0.45);
+        border-radius: 10px;
+        padding: 10px;
+        box-shadow: 0 12px 30px rgba(0,0,0,0.6);
+        display: none;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 12px;
+        pointer-events: auto;
+        z-index: 2147483647;
+      }
+      #dc-dot-gui.open {
+        display: flex;
+      }
+      .dc-dot-gui-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-weight: 700;
+        color: #fde047;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+        padding-bottom: 6px;
+      }
+      .dc-close-btn {
+        background: transparent;
+        border: none;
+        color: #a1a1aa;
+        font-size: 14px;
+        cursor: pointer;
+        padding: 0 4px;
+      }
+      .dc-close-btn:hover {
+        color: #fff;
+      }
+    `;
+    document.head.appendChild(style);
+
+    const svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svgLayer.id = 'dc-lines-svg';
+    document.body.appendChild(svgLayer);
+
+    const root = document.createElement('div');
+    root.id = 'dc-root';
+    document.body.appendChild(root);
+
+    const mainToggleBtn = document.createElement('button');
+    mainToggleBtn.id = 'dc-main-toggle';
+    mainToggleBtn.className = 'dc-pointer-events';
+    mainToggleBtn.innerHTML = `<span class="dc-status-dot"></span><span>CLICKER: OFF</span>`;
+    root.appendChild(mainToggleBtn);
+
+    const win = document.createElement('div');
+    win.id = 'dc-window';
+    win.className = 'dc-pointer-events';
+    win.innerHTML = `
+      <div id="dc-window-header">
+        <span>AUTO CLICKER</span>
+        <span style="font-size:10px;color:#a1a1aa;">DRAG</span>
+      </div>
+      <div id="dc-window-body">
+        <button id="dc-power-btn" class="dc-btn dc-btn-power">ACTIVATE CLICK: OFF</button>
+        <button id="dc-add-dot-btn" class="dc-btn dc-btn-add">+ ADD CLICK DOT</button>
+        <div class="dc-row">
+          <span class="dc-label">Default Delay / Swipe (s):</span>
+          <input id="dc-default-delay" class="dc-input" type="number" min="0.05" step="0.1" value="1.0" />
+        </div>
+        <button id="dc-clear-dots-btn" class="dc-btn dc-btn-danger">CLEAR ALL DOTS</button>
+        <div class="dc-hint">
+          • Drag dots to move (dots can overlap/touch).<br>
+          • Click a dot to open its GUI (Group #, Delay/Swipe speed in sec, Dot Size).<br>
+          • Same Group # connects dots & swipes back-and-forth.<br>
+          • No Group # clicks itself when active.
+        </div>
+      </div>
+    `;
+    root.appendChild(win);
+
+    const dotGui = document.createElement('div');
+    dotGui.id = 'dc-dot-gui';
+    dotGui.className = 'dc-pointer-events';
+    dotGui.innerHTML = `
+      <div class="dc-dot-gui-head">
+        <span id="dc-dot-gui-title">DOT #1</span>
+        <button id="dc-dot-gui-close" class="dc-close-btn" title="Close">&times;</button>
+      </div>
+      <div class="dc-row">
+        <span class="dc-label">Group #:</span>
+        <input id="dc-dot-group-input" class="dc-input" type="text" placeholder="e.g. 5" />
+      </div>
+      <div class="dc-row">
+        <span class="dc-label">Delay / Swipe (s):</span>
+        <input id="dc-dot-delay-input" class="dc-input" type="number" min="0.05" step="0.1" />
+      </div>
+      <div class="dc-row">
+        <span class="dc-label">Dot Size (px):</span>
+        <input id="dc-dot-size-input" class="dc-input" type="number" min="14" max="120" step="2" />
+      </div>
+      <button id="dc-dot-delete-btn" class="dc-btn dc-btn-danger">REMOVE DOT</button>
+    `;
+    root.appendChild(dotGui);
+
+    const powerBtn = document.getElementById('dc-power-btn');
+    const addDotBtn = document.getElementById('dc-add-dot-btn');
+    const defaultDelayInput = document.getElementById('dc-default-delay');
+    const clearDotsBtn = document.getElementById('dc-clear-dots-btn');
+
+    const dotGuiTitle = document.getElementById('dc-dot-gui-title');
+    const dotGuiClose = document.getElementById('dc-dot-gui-close');
+    const dotGroupInput = document.getElementById('dc-dot-group-input');
+    const dotDelayInput = document.getElementById('dc-dot-delay-input');
+    const dotSizeInput = document.getElementById('dc-dot-size-input');
+    const dotDeleteBtn = document.getElementById('dc-dot-delete-btn');
+
+    function makePanelDraggable(handleEl, targetEl) {
+      let dragging = false;
+      let offsetX = 0;
+      let offsetY = 0;
+
+      handleEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        dragging = true;
+        const rect = targetEl.getBoundingClientRect();
+        offsetX = e.clientX - rect.left;
+        offsetY = e.clientY - rect.top;
+        handleEl.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+
+      handleEl.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const x = Math.max(0, Math.min(window.innerWidth - targetEl.offsetWidth, e.clientX - offsetX));
+        const y = Math.max(0, Math.min(window.innerHeight - targetEl.offsetHeight, e.clientY - offsetY));
+        targetEl.style.left = `${x}px`;
+        targetEl.style.top = `${y}px`;
+        targetEl.style.right = 'auto';
+      });
+
+      const stopDrag = () => {
+        dragging = false;
+      };
+      handleEl.addEventListener('pointerup', stopDrag);
+      handleEl.addEventListener('pointercancel', stopDrag);
+    }
+
+    makePanelDraggable(document.getElementById('dc-window-header'), win);
+
+    function triggerClickAt(x, y) {
+      const prevRootDisplay = root.style.display;
+      const prevSvgDisplay = svgLayer.style.display;
+      root.style.display = 'none';
+      svgLayer.style.display = 'none';
+      const target = document.elementFromPoint(x, y) || document.body;
+      root.style.display = prevRootDisplay;
+      svgLayer.style.display = prevSvgDisplay;
+
+      const commonInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        button: 0,
+        buttons: 1
+      };
+
+      try {
+        target.dispatchEvent(new PointerEvent('pointerover', { ...commonInit, pointerId: 1, pointerType: 'mouse' }));
+        target.dispatchEvent(new MouseEvent('mouseover', commonInit));
+        target.dispatchEvent(new PointerEvent('pointerdown', { ...commonInit, pointerId: 1, pointerType: 'mouse' }));
+        target.dispatchEvent(new MouseEvent('mousedown', commonInit));
+        if (typeof target.focus === 'function') {
+          try { target.focus({ preventScroll: true }); } catch (_) {}
+        }
+        target.dispatchEvent(new PointerEvent('pointerup', { ...commonInit, buttons: 0, pointerId: 1, pointerType: 'mouse' }));
+        target.dispatchEvent(new MouseEvent('mouseup', { ...commonInit, buttons: 0 }));
+        target.dispatchEvent(new MouseEvent('click', { ...commonInit, buttons: 0 }));
+      } catch (_) {
+        if (typeof target.click === 'function') target.click();
+      }
+      logReadout(`Click at (${Math.round(x)}, ${Math.round(y)})`);
+    }
+
+    function swipeBetweenPoints(x1, y1, x2, y2, durationMs, cancelToken) {
+      return new Promise((resolve) => {
+        const startTime = performance.now();
+        const safeDuration = Math.max(50, durationMs);
+        logReadout(`Swipe (${Math.round(x1)},${Math.round(y1)}) -> (${Math.round(x2)},${Math.round(y2)}) in ${(safeDuration / 1000).toFixed(1)}s`);
+
+        const getTargetAt = (px, py) => {
+          const prevRootDisplay = root.style.display;
+          const prevSvgDisplay = svgLayer.style.display;
+          root.style.display = 'none';
+          svgLayer.style.display = 'none';
+          const el = document.elementFromPoint(px, py) || document.body;
+          root.style.display = prevRootDisplay;
+          svgLayer.style.display = prevSvgDisplay;
+          return el;
+        };
+
+        const startEl = getTargetAt(x1, y1);
+        const makeMoveEvent = (Type, px, py, buttonsVal) =>
+          new Type(Type === PointerEvent ? 'pointermove' : 'mousemove', {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: px,
+            clientY: py,
+            screenX: px,
+            screenY: py,
+            button: 0,
+            buttons: buttonsVal,
+            pointerId: 1,
+            pointerType: 'mouse'
+          });
+
+        try {
+          startEl.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, cancelable: true, view: window,
+            clientX: x1, clientY: y1, screenX: x1, screenY: y1,
+            button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse'
+          }));
+          startEl.dispatchEvent(new MouseEvent('mousedown', {
+            bubbles: true, cancelable: true, view: window,
+            clientX: x1, clientY: y1, screenX: x1, screenY: y1,
+            button: 0, buttons: 1
+          }));
+        } catch (_) {}
+
+        function step(now) {
+          if (!state.active || cancelToken.cancelled) {
+            resolve();
+            return;
+          }
+          const elapsed = now - startTime;
+          const t = Math.min(1, elapsed / safeDuration);
+          const curX = x1 + (x2 - x1) * t;
+          const curY = y1 + (y2 - y1) * t;
+          const curEl = getTargetAt(curX, curY);
+
+          try {
+            curEl.dispatchEvent(makeMoveEvent(PointerEvent, curX, curY, 1));
+            curEl.dispatchEvent(makeMoveEvent(MouseEvent, curX, curY, 1));
+          } catch (_) {}
+
+          if (t < 1) {
+            requestAnimationFrame(step);
+          } else {
+            const endEl = getTargetAt(x2, y2);
+            try {
+              endEl.dispatchEvent(new PointerEvent('pointerup', {
+                bubbles: true, cancelable: true, view: window,
+                clientX: x2, clientY: y2, screenX: x2, screenY: y2,
+                button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse'
+              }));
+              endEl.dispatchEvent(new MouseEvent('mouseup', {
+                bubbles: true, cancelable: true, view: window,
+                clientX: x2, clientY: y2, screenX: x2, screenY: y2,
+                button: 0, buttons: 0
+              }));
+            } catch (_) {}
+            resolve();
+          }
+        }
+
+        requestAnimationFrame(step);
+      });
+    }
+
+    function renderConnections() {
+      while (svgLayer.firstChild) {
+        svgLayer.removeChild(svgLayer.firstChild);
+      }
+
+      const groups = new Map();
+      for (const dot of state.dots) {
+        const g = (dot.group || '').trim();
+        if (!g) continue;
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(dot);
+      }
+
+      groups.forEach((groupDots, groupName) => {
+        if (groupDots.length < 2) return;
+        for (let i = 0; i < groupDots.length - 1; i++) {
+          const a = groupDots[i];
+          const b = groupDots[i + 1];
+          const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          line.setAttribute('x1', a.x);
+          line.setAttribute('y1', a.y);
+          line.setAttribute('x2', b.x);
+          line.setAttribute('y2', b.y);
+          line.setAttribute('stroke', '#c084fc');
+          line.setAttribute('stroke-width', '2.5');
+          line.setAttribute('stroke-dasharray', '6 4');
+          line.setAttribute('opacity', '0.9');
+          svgLayer.appendChild(line);
+        }
+
+        const first = groupDots[0];
+        const last = groupDots[groupDots.length - 1];
+        const midX = (first.x + last.x) / 2;
+        const midY = (first.y + last.y) / 2 - 8;
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('x', midX);
+        text.setAttribute('y', midY);
+        text.setAttribute('fill', '#e9d5ff');
+        text.setAttribute('font-size', '11');
+        text.setAttribute('font-weight', '700');
+        text.setAttribute('text-anchor', 'middle');
+        text.textContent = `G:${groupName}`;
+        svgLayer.appendChild(text);
+      });
+    }
+
+    function updateDotVisual(dot) {
+      dot.el.style.left = `${dot.x}px`;
+      dot.el.style.top = `${dot.y}px`;
+      dot.el.style.width = `${dot.size}px`;
+      dot.el.style.height = `${dot.size}px`;
+      dot.el.style.fontSize = `${Math.max(10, Math.round(dot.size * 0.42))}px`;
+      dot.el.textContent = String(dot.index);
+
+      const hasGroup = Boolean((dot.group || '').trim());
+      dot.el.classList.toggle('grouped', hasGroup);
+      dot.el.classList.toggle('selected', state.activeInspectorDotId === dot.id);
+
+      if (hasGroup) {
+        const badge = document.createElement('span');
+        badge.className        badge.className = "dc-dot-badge"
+        badge.textContent = "G:" .. tostring(dot.group):match("^%s*(.-)%s*$")
+        dot.el:appendChild(badge)
+    end
+end
+
+local function openDotInspector(dot)
+    state.activeInspectorDotId = dot.id
+    for _, d in ipairs(state.dots) do
+        updateDotVisual(d)
+    end
+
+    dotGuiTitle.textContent = "DOT #" .. tostring(dot.index)
+    dotGroupInput.value = dot.group or ""
+    dotDelayInput.value = tostring(dot.delaySec)
+    dotSizeInput.value = tostring(dot.size)
+
+    local guiWidth = 230
+    local guiHeight = 195
+    local left = math.max(8, math.min(window.innerWidth - guiWidth - 8, dot.x + (dot.size / 2) + 10))
+    local top = math.max(8, math.min(window.innerHeight - guiHeight - 8, dot.y - (guiHeight / 2)))
+
+    dotGui.style.left = tostring(left) .. "px"
+    dotGui.style.top = tostring(top) .. "px"
+    dotGui.classList.add("open")
+end
+
+local function closeDotInspector()
+    state.activeInspectorDotId = nil
+    dotGui.classList.remove("open")
+    for _, d in ipairs(state.dots) do
+        updateDotVisual(d)
+    end
+end
+
+local function restartAutomationIfRunning()
+    if state.active and startAutomation then
+        startAutomation()
+    end
+end
+
+local function addClickDot()
+    local idx = state.nextIndex
+    state.nextIndex = state.nextIndex + 1
+
+    local defaultDelay = tonumber(defaultDelayInput.value) or 1.0
+    local spreadOffset = ((idx - 1) % 6) * 28
+    local dot = {
+        id = "dot_" .. tostring(os.clock()) .. "_" .. tostring(math.random(1000, 9999)),
+        index = idx,
+        x = math.min(window.innerWidth - 80, 140 + spreadOffset),
+        y = math.min(window.innerHeight - 80, 160 + spreadOffset),
+        size = 34,
+        group = "",
+        delaySec = defaultDelay,
+        el = document:createElement("div")
+    }
+
+    dot.el.className = "dc-dot"
+    root:appendChild(dot.el)
+    updateDotVisual(dot)
+
+    local isDragging = false
+    local movedDistance = 0
+    local startX = 0
+    local startY = 0
+    local grabOffsetX = 0
+    local grabOffsetY = 0
+
+    dot.el:addEventListener("pointerdown", function(e)
+        if e.button ~= 0 then return end
+        isDragging = true
+        movedDistance = 0
+        startX = e.clientX
+        startY = e.clientY
+        grabOffsetX = e.clientX - dot.x
+        grabOffsetY = e.clientY - dot.y
+        dot.el:setPointerCapture(e.pointerId)
+        e:preventDefault()
+        e:stopPropagation()
+    end)
+
+    dot.el:addEventListener("pointermove", function(e)
+        if not isDragging then return end
+        movedDistance = math.sqrt((e.clientX - startX) ^ 2 + (e.clientY - startY) ^ 2)
+        dot.x = math.max(0, math.min(window.innerWidth, e.clientX - grabOffsetX))
+        dot.y = math.max(0, math.min(window.innerHeight, e.clientY - grabOffsetY))
+        updateDotVisual(dot)
+        renderConnections()
+    end)
+
+    local function onPointerFinish(e)
+        if not isDragging then return end
+        isDragging = false
+        pcall(function()
+            dot.el:releasePointerCapture(e.pointerId)
+        end)
+        if movedDistance < 6 then
+            openDotInspector(dot)
+        end
+    end
+
+    dot.el:addEventListener("pointerup", onPointerFinish)
+    dot.el:addEventListener("pointercancel", onPointerFinish)
+
+    table.insert(state.dots, dot)
+    renderConnections()
+    restartAutomationIfRunning()
+end
+
+local function stopAutomation()
+    state.active = false
+    powerBtn.classList.remove("running")
+    powerBtn.textContent = "ACTIVATE CLICK: OFF"
+    mainToggleBtn.classList.remove("is-on")
+    mainToggleBtn.lastElementChild.textContent = "CLICKER: OFF"
+
+    for _, entry in pairs(state.groupSwipeState) do
+        if entry then
+            entry.cancelled = true
+        end
+    end
+    state.groupSwipeState = {}
+end
+
+local function startUngroupedLoop(dot)
+    local function tick()
+        if not state.active then return end
+        local stillExists = false
+        for _, d in ipairs(state.dots) do
+            local trimmed = tostring(d.group or ""):match("^%s*(.-)%s*$")
+            if d.id == dot.id and trimmed == "" then
+                stillExists = true
+                break
+            end
+        end
+        if not stillExists then return end
+
+        triggerClickAt(dot.x, dot.y)
+        local delayMs = math.max(50, (tonumber(dot.delaySec) or 1) * 1000)
+        setTimeout(tick, delayMs)
+    end
+
+    local initialMs = math.max(50, (tonumber(dot.delaySec) or 1) * 1000)
+    setTimeout(tick, initialMs)
+end
+
+local function runGroupBackAndForth(groupKey, token)
+    local forward = true
+
+    local function stepCycle()
+        if not state.active or token.cancelled then return end
+
+        local groupDots = {}
+        for _, d in ipairs(state.dots) do
+            local trimmed = tostring(d.group or ""):match("^%s*(.-)%s*$")
+            if trimmed == groupKey then
+                table.insert(groupDots, d)
+            end
+        end
+
+        if #groupDots < 2 then
+            setTimeout(stepCycle, 250)
+            return
+        end
+
+        local ordered = {}
+        if forward then
+            for i = 1, #groupDots do
+                table.insert(ordered, groupDots[i])
+            end
+        else
+            for i = #groupDots, 1, -1 do
+                table.insert(ordered, groupDots[i])
+            end
+        end
+
+        local function runPair(index)
+            if not state.active or token.cancelled then return end
+            if index >= #ordered then
+                forward = not forward
+                stepCycle()
+                return
+            end
+
+            local a = ordered[index]
+            local b = ordered[index + 1]
+            local swipeSec = tonumber(a.delaySec) or tonumber(b.delaySec) or tonumber(defaultDelayInput.value) or 1
+            local durationMs = math.max(50, swipeSec * 1000)
+
+            swipeBetweenPoints(a.x, a.y, b.x, b.y, durationMs, token, function()
+                runPair(index + 1)
+            end)
+        end
+
+        runPair(1)
+    end
+
+    stepCycle()
+end
+
+startAutomation = function()
+    stopAutomation()
+    state.active = true
+    powerBtn.classList.add("running")
+    powerBtn.textContent = "ACTIVATE CLICK: ON"
+    mainToggleBtn.classList.add("is-on")
+    mainToggleBtn.lastElementChild.textContent = "CLICKER: ON"
+
+    for _, dot in ipairs(state.dots) do
+        local trimmed = tostring(dot.group or ""):match("^%s*(.-)%s*$")
+        if trimmed == "" then
+            startUngroupedLoop(dot)
+        end
+    end
+
+    local groupedMap = {}
+    for _, dot in ipairs(state.dots) do
+        local g = tostring(dot.group or ""):match("^%s*(.-)%s*$")
+        if g ~= "" then
+            if not groupedMap[g] then
+                groupedMap[g] = {}
+            end
+            table.insert(groupedMap[g], dot)
+        end
+    end
+
+    for groupKey, _ in pairs(groupedMap) do
+        local token = { cancelled = false }
+        state.groupSwipeState[groupKey] = token
+        runGroupBackAndForth(groupKey, token)
+    end
+end
+
+mainToggleBtn:addEventListener("click", function()
+    state.panelOpen = not state.panelOpen
+    win.classList.toggle("open", state.panelOpen)
+    if not state.panelOpen then
+        closeDotInspector()
+    end
+end)
+
+powerBtn:addEventListener("click", function()
+    if state.active then
+        stopAutomation()
+    else
+        startAutomation()
+    end
+end)
+
+addDotBtn:addEventListener("click", function()
+    addClickDot()
+end)
+
+clearDotsBtn:addEventListener("click", function()
+    stopAutomation()
+    closeDotInspector()
+    for _, d in ipairs(state.dots) do
+        d.el:remove()
+    end
+    state.dots = {}
+    state.nextIndex = 1
+    renderConnections()
+end)
+
+dotGuiClose:addEventListener("click", closeDotInspector)
+
+dotGroupInput:addEventListener("input", function()
+    for _, dot in ipairs(state.dots) do
+        if dot.id == state.activeInspectorDotId then
+            dot.group = tostring(dotGroupInput.value or ""):match("^%s*(.-)%s*$")
+            updateDotVisual(dot)
+            renderConnections()
+            restartAutomationIfRunning()
+            break
+        end
+    end
+end)
+
+dotDelayInput:addEventListener("input", function()
+    for _, dot in ipairs(state.dots) do
+        if dot.id == state.activeInspectorDotId then
+            local val = tonumber(dotDelayInput.value)
+            if val and val > 0 then
+                dot.delaySec = val
+                restartAutomationIfRunning()
+            end
+            break
+        end
+    end
+end)
+
+dotSizeInput:addEventListener("input", function()
+    for _, dot in ipairs(state.dots) do
+        if dot.id == state.activeInspectorDotId then
+            local val = tonumber(dotSizeInput.value)
+            if val and val >= 14 and val <= 120 then
+                dot.size = math.floor(val)
+                updateDotVisual(dot)
+            end
+            break
+        end
+    end
+end)
+
+dotDeleteBtn:addEventListener("click", function()
+    for i, dot in ipairs(state.dots) do
+        if dot.id == state.activeInspectorDotId then
+            local removed = table.remove(state.dots, i)
+            if removed and removed.el then
+                removed.el:remove()
+            end
+            closeDotInspector()
+            renderConnections()
+            restartAutomationIfRunning()
+            break
+        end
+    end
+end)
+
+window:addEventListener("resize", renderConnections)
+  
